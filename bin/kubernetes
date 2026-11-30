@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +90,79 @@ def helm_options(config, domain=None, https_port=None, production=False):
                                   ("environment.SENDING_HOST", host)]:
                 result.extend(["--set-string", f"{key}.{suffix}={value}"])
     return result
+
+
+
+def bootstrap_database(config, chart, options, context):
+    """Run local database setup using the rendered web container before Helm starts pods."""
+    rendered = run("helm", "template", config["release"], str(chart), *options,
+                   stdout=subprocess.PIPE, text=True).stdout
+    output = kubectl(
+        "create", "--dry-run=client", "--validate=false", "-f", "-", "-o", "json",
+        context=context, input=rendered, stdout=subprocess.PIPE, text=True).stdout
+    # kubectl create prints consecutive JSON documents for multi-document YAML,
+    # rather than wrapping them in a single List.
+    decoder = json.JSONDecoder()
+    resources = []
+    remaining = output.lstrip()
+    while remaining:
+        resource, end = decoder.raw_decode(remaining)
+        resources.extend(resource["items"] if resource.get("kind") == "List" else [resource])
+        remaining = remaining[end:].lstrip()
+    deployments = [item for item in resources if item.get("kind") == "Deployment"
+                   and item["metadata"]["name"] == config["workload"]]
+    if len(deployments) != 1:
+        raise ValueError(f"{config['name']}: expected one rendered web Deployment")
+    pod = deployments[0]["spec"]["template"]["spec"]
+    if len(pod["containers"]) != 1:
+        raise ValueError(f"{config['name']}: bootstrap requires a single web container")
+    container = pod["containers"][0]
+    for key in ("livenessProbe", "readinessProbe", "startupProbe", "lifecycle"):
+        container.pop(key, None)
+    container["command"] = ["/bin/bash", "-ec"]
+    container["args"] = ["bundle exec rake db:create && "
+                         "bundle exec rake db:migrate:with_data && "
+                         "bundle exec rake db:seed"]
+    pod["restartPolicy"] = "Never"
+    name = config["release"] + "-db-bootstrap"
+    job = {"apiVersion": "batch/v1", "kind": "Job",
+           "metadata": {"name": name, "namespace": NAMESPACE},
+           "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 300,
+                    "ttlSecondsAfterFinished": 86400,
+                    "template": {"spec": pod}}}
+    print(f"== Bootstrapping {config['name']} database ==", flush=True)
+    kubectl("delete", "job", name, "--ignore-not-found", "--wait=true",
+            "--timeout=60s", context=context)
+    kubectl("create", "-f", "-", context=context, input=json.dumps(job), text=True)
+    deadline = time.monotonic() + 330
+    try:
+        while time.monotonic() < deadline:
+            status = json.loads(kubectl("get", "job", name, "-o", "json", context=context,
+                                       stdout=subprocess.PIPE, text=True).stdout).get("status", {})
+            conditions = {item["type"] for item in status.get("conditions", [])
+                          if item.get("status") == "True"}
+            if "Complete" in conditions:
+                return
+            if conditions & {"Failed", "FailureTarget"} or status.get("failed", 0):
+                raise ValueError(f"{config['name']}: database bootstrap failed; Helm deployment stopped")
+            time.sleep(2)
+        raise ValueError(f"{config['name']}: database bootstrap timed out; Helm deployment stopped")
+    finally:
+        # Retain the Job for inspection; log failures must not hide the original error.
+        try:
+            kubectl("logs", f"job/{name}", "--all-containers=true", context=context)
+        except subprocess.CalledProcessError:
+            print(f"Inspect bootstrap with kubectl --context {context} -n {NAMESPACE} "
+                  f"describe job {name}", flush=True)
+
+
+def deploy(config, chart, args):
+    options = helm_options(config, args.domain, args.https_port, args.production)
+    if config.get("bootstrapDatabase"):
+        bootstrap_database(config, chart, options, args.context)
+    run("helm", "upgrade", "--install", config["release"], str(chart),
+        "--kube-context", args.context, *options,
+        *(["--wait", "--timeout", "300s"] if args.all or config.get("waitForRollout") else []))
 
 
 def install_ingress(context, extra_values=None, http_port=None, https_port=None):
@@ -183,9 +257,13 @@ def teardown(configs, context, shared=False, volumes=False, dry_run=False):
     installed = {}
     if not dry_run:
         for namespace in dict.fromkeys(namespace for _, namespace in targets):
-            releases = json.loads(run("helm", "list", "--all", "--kube-context", context,
+            # Explicit status filters work in Helm 3 and 4; Helm 4 removed --all.
+            print(f"== Checking releases in {namespace} ({context}) ==", flush=True)
+            releases = json.loads(run("helm", "list", "--deployed", "--failed", "--pending",
+                                      "--uninstalled", "--superseded", "--uninstalling",
+                                      "--kube-context", context,
                                       "--namespace", namespace, "--output", "json",
-                                      capture_output=True, text=True).stdout)
+                                      stdout=subprocess.PIPE, text=True).stdout)
             installed[namespace] = {release["name"] for release in releases}
     for release, namespace in dict.fromkeys(targets):
         command = ["helm", "uninstall", release, "--kube-context", context,
@@ -361,10 +439,7 @@ def main():
             with_chart(config, lambda chart: run("helm", "template", config["release"],
                        str(chart), *helm_options(config, args.domain, args.https_port, args.production)))
         elif args.command == "up":
-            with_chart(config, lambda chart: run("helm", "upgrade", "--install",
-                       config["release"], str(chart), "--kube-context", args.context,
-                       *helm_options(config, args.domain, args.https_port, args.production),
-                       *(["--wait", "--timeout", "300s"] if full_up or config.get("waitForRollout") else [])))
+            with_chart(config, lambda chart: deploy(config, chart, args))
             # A rebuilt image with the same tag does not change the pod template.
             if args.build:
                 kube("rollout", "restart", "deployment", "-l",

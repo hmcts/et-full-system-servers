@@ -1,9 +1,9 @@
 GIT
   remote: https://github.com/hmcts/et-fake-ccd.git
-  revision: 75711926b6097940c37067ea024dba84063a494a
-  tag: v3.2.4
+  revision: 852ed261792d4ee37ac52cf339d3bf4c47cdfa27
+  tag: v3.2.5
   specs:
-    et_fake_ccd (3.2.4)
+    et_fake_ccd (3.2.5)
       activemodel (>= 7.0)
       json-schema (~> 4.1.1)
       puma (>= 6.4)
@@ -140,4 +140,4 @@ DEPENDENCIES
   gov_fake_notify!
 
 BUNDLED WITH
-   2.5.7
+  4.1.1

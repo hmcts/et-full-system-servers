@@ -96,6 +96,14 @@ migrations and seeds, then starts the web and Solid Queue processes from
 `Procfile`. The main application chart keeps `DOCKER_STATE=migrate` for the
 existing production startup behaviour. There is no separate migration Job.
 
+API local startup uses a separate bootstrap Job before Helm deploys the application.
+Every API `up` creates the databases, runs schema/data migrations and seeds using
+the rendered web container's image and configuration. Failure stops deployment;
+Job logs are printed and retained for inspection. API web pods use
+`DOCKER_STATE=migrate`, matching production. This is enabled by
+`bootstrapDatabase` in the API's `kubernetes/service.json`; other services keep
+their existing startup behaviour. See the API Kubernetes README for Job details.
+
 `up` waits for ET1's web readiness probe (the `/apply` page) and rollout before
 reporting success. Automated tests should wait for `up` to succeed. Startup
 runs the existing tasks again whenever the container restarts, matching the
