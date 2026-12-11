@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+export COREPACK_ENABLE_AUTO_PIN=0
+
+caddy_data="$HOME/.local/share"
+caddy_ca="$caddy_data/caddy/pki/authorities/local/root.crt"
+trusted_ca=/usr/local/share/ca-certificates/et-dev-caddy.crt
+# Provision the persisted root before launching any clients that need it.
+if [[ ! -s "$caddy_ca" ]]; then
+    XDG_DATA_HOME="$caddy_data" caddy validate --config .devcontainer/Caddyfile
+fi
+if ! cmp -s "$caddy_ca" "$trusted_ca"; then
+    sudo -n install -m 0644 "$caddy_ca" "$trusted_ca"
+    sudo -n update-ca-certificates
+fi
+
+for ((attempt = 0; attempt < 60; attempt++)); do
+    if pg_isready -q -h "${DB_HOST:-postgres}" -U postgres; then
+        break
+    fi
+    sleep 1
+done
+if (( attempt == 60 )); then
+    echo "Timed out waiting for PostgreSQL" >&2
+    exit 1
+fi
+
+for service in api et1 et3 admin; do
+    bash .devcontainer/service "$service" install
+done
+
+(
+    cd support/fake_services
+    bundle check || bundle install
+)
+
+for service in api et1 et3 admin; do
+    bash .devcontainer/service "$service" prepare
+done
+
+exec foreman start -d "$PWD" -e /dev/null -f .devcontainer/Procfile

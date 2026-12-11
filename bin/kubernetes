@@ -43,7 +43,10 @@ def load_profile(name, available):
         raise ValueError(f"{name}: no local Kubernetes profile yet. "
                          "Run 'bin/kubernetes list' to see configured services.")
     path = available[name]
-    config = json.loads(path.read_text())
+    try:
+        config = json.loads(path.read_text())
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path}: invalid JSON ({error.msg}); restore the service profile") from error
     for key in ("chart", "image", "release", "workload", "imageValues"):
         if not config.get(key):
             raise ValueError(f"{path}: missing {key}")

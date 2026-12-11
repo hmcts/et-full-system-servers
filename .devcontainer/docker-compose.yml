@@ -1,0 +1,49 @@
+services:
+  app:
+    init: true
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    environment:
+      DB_HOST: postgres
+    ports:
+      - "127.0.0.1:443:443"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 80
+    extra_hosts:
+      et1.localhost: "127.0.0.1"
+      et3.localhost: "127.0.0.1"
+      api.localhost: "127.0.0.1"
+      admin.localhost: "127.0.0.1"
+      mail.localhost: "127.0.0.1"
+      blob.localhost: "127.0.0.1"
+      acas.localhost: "127.0.0.1"
+      ccd.localhost: "127.0.0.1"
+      et-ccd.localhost: "127.0.0.1"
+      notify.localhost: "127.0.0.1"
+    group_add:
+      # Match the group that owns the mounted Docker socket (0 on OrbStack).
+      - "0"
+    volumes:
+      - caddy:/home/app/.local/share/caddy
+      - azurite:/home/app/.local/share/azurite
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+  postgres:
+    image: postgres:18
+    volumes:
+      - postgres:/var/lib/postgresql
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: pg_isready -U postgres -h 127.0.0.1
+      interval: 5s
+volumes:
+  postgres:
+  caddy:
+  azurite:

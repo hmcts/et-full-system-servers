@@ -52,8 +52,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      redis:
-        condition: service_healthy
     env_file:
       - systems/et1/.env.full_system.common
       - systems/et1/.env.full_system.production
@@ -109,8 +107,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      redis:
-        condition: service_healthy
       azurite:
         condition: service_healthy
     env_file:
@@ -136,8 +132,6 @@ services:
       start_period: 40s
     depends_on:
       db:
-        condition: service_healthy
-      redis:
         condition: service_healthy
       api:
         condition: service_healthy
@@ -168,16 +162,6 @@ services:
       interval: 5s
       timeout: 2s
       retries: 15
-    networks:
-      - et_full_system
-  redis:
-    image: redis:4.0
-    restart: always
-    healthcheck:
-      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
-      interval: 5s
-      timeout: 2s
-      retries: 10
     networks:
       - et_full_system
   mail:
@@ -262,8 +246,6 @@ services:
       traefik:
         condition: service_healthy
       db:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     command: -c "
       echo '******************************************************************' &&

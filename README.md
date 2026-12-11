@@ -29,9 +29,49 @@ cd <directory that you cloned into>
 ```
 ## Running
 
-The system can be run in 2 different ways.  The 'et_full_system' tool which
-runs it in a docker compose environment but is less flexible.  Or the 'docker compose' method
-which uses docker compose which is built into docker desktop.
+### In the RubyMine devcontainer
+
+Rebuild the devcontainer, then run `bin/dev` from the repository root in its
+terminal. It installs dependencies, prepares PostgreSQL, and starts Caddy,
+the apps, their workers, Azurite, Mailpit, and the fake services. Press Ctrl-C
+to stop the Procfile processes.
+
+Caddy listens on HTTPS port 443, published on the host loopback interface.
+The host's port 443 must be available when the devcontainer starts.
+Inside the devcontainer, the same hostnames resolve to loopback and HTTP
+redirects to HTTPS. `bin/dev` installs the local CA in the container's
+trust store for Ruby and other system clients.
+
+| HTTPS hostname | Port inside the devcontainer |
+| --- | ---: |
+| `api.localhost` | 8080 |
+| `et1.localhost` | 8081 |
+| `et3.localhost` | 8083 |
+| `admin.localhost` | 8084 |
+| `mail.localhost` | 8025 |
+| `blob.localhost` | 10000 |
+| `acas.localhost` | 9000 |
+| `ccd.localhost` (also `et-ccd.localhost`) | 9100 |
+| `notify.localhost` | 9200 |
+
+Mailpit accepts SMTP on `127.0.0.1:1025` and GoodJob exposes its status
+on port `7433` inside the devcontainer. The legacy CCD export Procfile only
+starts an idle placeholder, so this launcher skips it.
+
+After the first start, copy Caddy's public root certificate out of the
+devcontainer and trust it for SSL on the host. On macOS, import it using
+Keychain Access. The named Caddy volume keeps the same CA across rebuilds.
+Run this command on the host from the repo root while the devcontainer is up.
+
+```bash
+docker compose -f .devcontainer/docker-compose.yml cp \
+  app:/home/app/.local/share/caddy/pki/authorities/local/root.crt ./et-dev-caddy-root.crt
+```
+
+### Running with Compose
+
+The standalone Compose stack can be started with the `et_full_system` tool
+or directly with `docker compose`.
 
 To run in docker compose, please make sure that if you are using docker desktop that
 it is not restricted too much.  The entire system needs 2GB of memory and at least 2 CPUs
