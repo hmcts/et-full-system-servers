@@ -2,42 +2,64 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-export COREPACK_ENABLE_AUTO_PIN=0
+procfile=.devcontainer/Procfile
 
-caddy_data="$HOME/.local/share"
-caddy_ca="$caddy_data/caddy/pki/authorities/local/root.crt"
-trusted_ca=/usr/local/share/ca-certificates/et-dev-caddy.crt
-# Provision the persisted root before launching any clients that need it.
-if [[ ! -s "$caddy_ca" ]]; then
-    XDG_DATA_HOME="$caddy_data" caddy validate --config .devcontainer/Caddyfile
-fi
-if ! cmp -s "$caddy_ca" "$trusted_ca"; then
-    sudo -n install -m 0644 "$caddy_ca" "$trusted_ca"
-    sudo -n update-ca-certificates
-fi
+process_status() {
+    invoker list --raw | awk -v service="$1" '
+        /^[[:space:]]*Process Name : / {
+            sub(/^[[:space:]]*/, "")
+            show = ($0 == "Process Name : " service)
+        }
+        show { print }
+    '
+}
 
-for ((attempt = 0; attempt < 60; attempt++)); do
-    if pg_isready -q -h "${DB_HOST:-postgres}" -U postgres; then
-        break
-    fi
-    sleep 1
-done
-if (( attempt == 60 )); then
-    echo "Timed out waiting for PostgreSQL" >&2
+case "${1:-}" in
+    start|stop|restart|status)
+        action=$1
+        service=${2:-}
+        if [[ "$action" == status && $# == 1 ]]; then
+            exec invoker list
+        fi
+        if [[ $# != 2 ]] || ! awk -F: -v service="$service" '$1 == service { found = 1 } END { exit !found }' "$procfile"; then
+            echo "Specify a service from $procfile." >&2
+            exit 1
+        fi
+        case "$action" in
+            status)
+                status=$(process_status "$service")
+                printf '%s\n' "${status:-$service: stopped}"
+                ;;
+            start) exec invoker add "$service" ;;
+            restart) exec invoker reload "$service" --signal TERM ;;
+            stop)
+                invoker remove "$service" --signal TERM
+                for ((attempt = 0; attempt < 100; attempt++)); do
+                    status=$(process_status "$service")
+                    if ! grep -q 'PID : [0-9]' <<< "$status"; then
+                        echo "$service: stopped"
+                        exit 0
+                    fi
+                    sleep 0.2
+                done
+                echo "Timed out waiting for $service to stop." >&2
+                exit 1
+                ;;
+        esac
+        exit 0
+        ;;
+    "")
+        ;;
+    *)
+        echo "Usage: bin/dev [start|stop|restart|status [service]]" >&2
+        exit 1
+        ;;
+esac
+
+if invoker list >/dev/null 2>&1; then
+    echo "Invoker is already running in this environment." >&2
     exit 1
 fi
 
-for service in api et1 et3 admin; do
-    bash .devcontainer/service "$service" install
-done
-
-(
-    cd support/fake_services
-    bundle check || bundle install
-)
-
-for service in api et1 et3 admin; do
-    bash .devcontainer/service "$service" prepare
-done
-
-exec foreman start -d "$PWD" -e /dev/null -f .devcontainer/Procfile
+bin/bootstrap
+exec invoker start "$procfile"

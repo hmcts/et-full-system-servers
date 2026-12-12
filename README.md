@@ -31,15 +31,42 @@ cd <directory that you cloned into>
 
 ### In the RubyMine devcontainer
 
-Rebuild the devcontainer, then run `bin/dev` from the repository root in its
-terminal. It installs dependencies, prepares PostgreSQL, and starts Caddy,
-the apps, their workers, Azurite, Mailpit, and the fake services. Press Ctrl-C
-to stop the Procfile processes.
+From the repository root inside the devcontainer, install dependencies and
+prepare the application databases, then start the Procfile with Invoker.
+
+```bash
+bin/bootstrap
+invoker start .devcontainer/Procfile
+```
+
+PostgreSQL must already be running. Run bootstrap again after a rebuild or
+when dependencies or database setup change. To restart just the Procfile
+processes, run Invoker again. Press Ctrl-C to stop them.
+
+`bin/dev` is a shortcut for both phases. Its `stop` command waits for the
+selected process to exit before returning, which is useful when swapping in
+the debugger.
+
+To debug ET1 while the stack is running, open a second terminal in the
+devcontainer and run `bin/dev stop et1`. This frees ET1's web port and keeps
+its worker and the other services running. Use `bin/dev status` to list the
+processes.
+
+Create a **Ruby** run/debug configuration for `bin/debug-web` with script
+argument `et1`, the repository root as its working directory, and the
+devcontainer's Ruby as its interpreter. Disable Bundler in that configuration
+and turn off **Attach to sub-processes automatically while debugging** in the
+Ruby debugger settings. The launcher loads the service's bundle and runs Puma in
+the debugger process. Start it with **Debug**, then open `https://et1.localhost`.
+
+When you finish debugging, stop the RubyMine run and use `bin/dev start et1`
+to restore the normal web process. For another web app, pass its name. The
+launcher reads the port from the Procfile.
 
 Caddy listens on HTTPS port 443, published on the host loopback interface.
 The host's port 443 must be available when the devcontainer starts.
 Inside the devcontainer, the same hostnames resolve to loopback and HTTP
-redirects to HTTPS. `bin/dev` installs the local CA in the container's
+redirects to HTTPS. `bin/bootstrap` installs the local CA in the container's
 trust store for Ruby and other system clients.
 
 | HTTPS hostname | Port inside the devcontainer |

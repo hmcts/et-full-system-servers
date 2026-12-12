@@ -56,7 +56,7 @@ COPY --from=mailpit /mailpit /usr/local/bin/mailpit
 # Run Azurite on the Node major used by its upstream image.
 COPY --from=azurite /usr/local/bin/node /opt/azurite/bin/node
 COPY --from=azurite /opt/azurite/ /opt/azurite/
-RUN gem install foreman -v 0.87.2 --no-document && \
+RUN gem install invoker -v 2.0.0 --no-document && \
     chown -R app:app /usr/local/bundle && \
     install -d -o app -g app /home/app/.local/share/caddy /home/app/.local/share/azurite
 

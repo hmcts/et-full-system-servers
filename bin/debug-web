@@ -1,0 +1,27 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "open3"
+
+service, port = ARGV
+unless (1..2).cover?(ARGV.size) && %w[api et1 et3 admin].include?(service)
+  abort "Usage: bin/debug-web <api|et1|et3|admin> [port]"
+end
+
+Dir.chdir(File.expand_path("..", __dir__))
+port ||= File.read(".devcontainer/Procfile")[/^#{service}:\s+exec bash \.devcontainer\/service #{service} web ([0-9]+)\s*$/, 1]
+unless port && /\A[0-9]+\z/.match?(port) && (1..65_535).cover?(port.to_i)
+  abort "No valid web port for #{service}"
+end
+
+environment, status = Open3.capture2("bash", ".devcontainer/service", service, "debug-env")
+abort "Could not prepare the #{service} environment" unless status.success?
+ENV.update(environment.split("\0").to_h { |entry| entry.split("=", 2) })
+
+Dir.chdir("systems/#{service}")
+ENV["BUNDLE_GEMFILE"] = File.expand_path("Gemfile")
+require "bundler/setup"
+
+# Load Puma in the process already under RubyMine's debugger, with no worker forks.
+ARGV.replace(["--workers", "0", "--bind", "tcp://127.0.0.1:#{port}"])
+load Gem.bin_path("puma", "puma")
