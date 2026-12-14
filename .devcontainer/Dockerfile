@@ -71,7 +71,8 @@ COPY --from=azurite /opt/azurite/ /opt/azurite/
 RUN gem install foreman -v 0.87.2 --no-document && \
     chown -R app:app /usr/local/bundle && \
     install -d -m 0700 -o app -g app /home/app/.portless && \
-    install -d -o app -g app /home/app/.local/share/azurite
+    install -d -o app -g app /home/app/.local /home/app/.local/share \
+        /home/app/.local/share/azurite
 
 ARG TARGETARCH
 ARG KUBECTL_VERSION=v1.37.4

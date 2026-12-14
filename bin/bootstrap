@@ -12,6 +12,9 @@ if ! mkdir "$runtime_dir/bootstrap.lock"; then
 fi
 trap 'rmdir "$runtime_dir/bootstrap.lock"' EXIT
 
+step='Wait for PostgreSQL'
+trap 'printf "\nBootstrap failed during %s (exit %s).\n" "$step" "$?" >&2' ERR
+printf '\n==> %s\n' "$step"
 for ((attempt = 0; attempt < 60; attempt++)); do
     if pg_isready -q -h "$DB_HOST" -U "${DB_USERNAME:-postgres}"; then
         break
@@ -23,15 +26,28 @@ if (( attempt == 60 )); then
     exit 1
 fi
 
+# Repair the default data directory in containers built before it was app-owned.
+if [[ "${ET_DEVCONTAINER:-}" == 1 && "$XDG_DATA_HOME" == "$HOME/.local/share" && ! -w "$XDG_DATA_HOME" ]]; then
+    step='Prepare the Yarn data directory'
+    printf '\n==> %s\n' "$step"
+    sudo -n install -d -o "$(id -u)" -g "$(id -g)" "$HOME/.local" "$XDG_DATA_HOME"
+fi
+
 for service in api et1 et3 admin; do
+    step="Install dependencies for $service"
+    printf '\n==> %s\n' "$step"
     bash .devcontainer/service "$service" install
 done
 
+step='Install dependencies for fake services'
+printf '\n==> %s\n' "$step"
 (
     cd support/fake_services
     bundle check || bundle install
 )
 
 for service in api et1 et3 admin; do
+    step="Prepare the database for $service"
+    printf '\n==> %s\n' "$step"
     bash .devcontainer/service "$service" prepare
 done

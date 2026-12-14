@@ -16,7 +16,9 @@ if ! command -v portless >/dev/null; then
     exit 1
 fi
 
+printf '\n==> Prepare Portless routes\n'
 ruby -r ./.devcontainer/proxy-routes -e 'ProxyRoutes.prepare_stack'
 
 bin/bootstrap
+printf '\n==> Start application services\n'
 exec foreman start -d "$PWD" -e /dev/null -f .devcontainer/Procfile "$@"
