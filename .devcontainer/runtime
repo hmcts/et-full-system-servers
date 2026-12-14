@@ -1,0 +1,27 @@
+# Shared stack defaults for the devcontainer and a native macOS run.
+export DB_HOST="${DB_HOST:-127.0.0.1}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+if [ "$(uname -s)" = Darwin ]; then
+    # Keep Bundler and the other Ruby executables on the same Ruby as the launcher.
+    if ! et_ruby_bindir=$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("bindir")') ||
+        [ "$et_ruby_bindir" = /usr/bin ]; then
+        echo 'Activate the project Ruby with mise in this shell before starting the stack.' >&2
+        return 1
+    fi
+    export PATH="$et_ruby_bindir:$PATH"
+    unset et_ruby_bindir
+    export DB_USERNAME="${DB_USERNAME:-$(id -un)}"
+    export ET_HTTPS_PORT="${ET_HTTPS_PORT:-3443}" ET_HTTP_PORT="${ET_HTTP_PORT:-3080}"
+    export ET_CADDY_BIND="${ET_CADDY_BIND:-127.0.0.1}"
+    export ET_BLOB_URL="${ET_BLOB_URL:-http://127.0.0.1:10000}"
+    export PGGSSENCMODE="${PGGSSENCMODE:-disable}" WEB_CONCURRENCY="${WEB_CONCURRENCY:-0}"
+fi
+export ET_HTTPS_PORT="${ET_HTTPS_PORT:-443}" ET_HTTP_PORT="${ET_HTTP_PORT:-80}"
+export ET_CADDY_BIND="${ET_CADDY_BIND:-0.0.0.0}"
+export ET_BLOB_URL="${ET_BLOB_URL:-https://blob.localhost}"
+if [ "$ET_HTTPS_PORT" = 443 ]; then
+    export ET_URL_PORT=
+else
+    export ET_URL_PORT=":$ET_HTTPS_PORT"
+fi
+export COREPACK_ENABLE_AUTO_PIN=0

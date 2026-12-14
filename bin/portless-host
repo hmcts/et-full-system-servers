@@ -1,0 +1,55 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "open3"
+require "socket"
+
+container, port = ARGV
+port ||= "8443"
+unless (1..2).cover?(ARGV.size) && /\A[a-zA-Z0-9][a-zA-Z0-9_.-]*\z/.match?(container) &&
+       /\A[0-9]+\z/.match?(port) && (1..65_535).cover?(port.to_i)
+  abort "Usage: bin/portless-host <container> [host-port]"
+end
+
+container_relay = <<~'RUBY'
+  socket = TCPSocket.new("127.0.0.1", 443)
+  STDOUT.sync = true
+  upload = Thread.new do
+    IO.copy_stream(STDIN, socket)
+  rescue IOError, SystemCallError
+    # Either peer may close first.
+  ensure
+    socket.close_write rescue nil
+  end
+  IO.copy_stream(socket, STDOUT)
+  upload.kill
+RUBY
+
+def relay(client, container, container_relay)
+  Open3.popen2("docker", "exec", "-i", container, "ruby", "-rsocket", "-e", container_relay) do |input, output, _process|
+    input.sync = true
+    upload = Thread.new do
+      IO.copy_stream(client, input)
+    rescue IOError, SystemCallError
+      # Either peer may close first.
+    ensure
+      input.close unless input.closed?
+    end
+    begin
+      IO.copy_stream(output, client)
+    ensure
+      upload.kill.join
+    end
+  end
+rescue IOError, SystemCallError
+  # A failed connection should leave the listener available for the next one.
+ensure
+  client.close unless client.closed?
+end
+
+TCPServer.open("127.0.0.1", port.to_i) do |server|
+  warn "Portless relay listening on 127.0.0.1:#{port} (#{container})"
+  loop do
+    Thread.new(server.accept) { |client| relay(client, container, container_relay) }
+  end
+end

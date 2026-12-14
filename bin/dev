@@ -2,64 +2,14 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-procfile=.devcontainer/Procfile
+source .devcontainer/runtime
 
-process_status() {
-    invoker list --raw | awk -v service="$1" '
-        /^[[:space:]]*Process Name : / {
-            sub(/^[[:space:]]*/, "")
-            show = ($0 == "Process Name : " service)
-        }
-        show { print }
-    '
-}
-
-case "${1:-}" in
-    start|stop|restart|status)
-        action=$1
-        service=${2:-}
-        if [[ "$action" == status && $# == 1 ]]; then
-            exec invoker list
-        fi
-        if [[ $# != 2 ]] || ! awk -F: -v service="$service" '$1 == service { found = 1 } END { exit !found }' "$procfile"; then
-            echo "Specify a service from $procfile." >&2
-            exit 1
-        fi
-        case "$action" in
-            status)
-                status=$(process_status "$service")
-                printf '%s\n' "${status:-$service: stopped}"
-                ;;
-            start) exec invoker add "$service" ;;
-            restart) exec invoker reload "$service" --signal TERM ;;
-            stop)
-                invoker remove "$service" --signal TERM
-                for ((attempt = 0; attempt < 100; attempt++)); do
-                    status=$(process_status "$service")
-                    if ! grep -q 'PID : [0-9]' <<< "$status"; then
-                        echo "$service: stopped"
-                        exit 0
-                    fi
-                    sleep 0.2
-                done
-                echo "Timed out waiting for $service to stop." >&2
-                exit 1
-                ;;
-        esac
-        exit 0
-        ;;
-    "")
-        ;;
-    *)
-        echo "Usage: bin/dev [start|stop|restart|status [service]]" >&2
-        exit 1
-        ;;
-esac
-
-if invoker list >/dev/null 2>&1; then
-    echo "Invoker is already running in this environment." >&2
-    exit 1
+if [[ "${1:-}" == --vite ]]; then
+    case "${2:-}" in
+        et1|et3) export ET_VITE_APP=$2; shift 2 ;;
+        *) echo "Usage: bin/dev [--vite et1|et3] [Foreman options]" >&2; exit 1 ;;
+    esac
 fi
 
 bin/bootstrap
-exec invoker start "$procfile"
+exec foreman start -d "$PWD" -e /dev/null -f .devcontainer/Procfile "$@"

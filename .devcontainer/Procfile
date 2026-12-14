@@ -1,9 +1,9 @@
-caddy: XDG_DATA_HOME="$HOME/.local/share" exec caddy run --config .devcontainer/Caddyfile
+caddy: . .devcontainer/runtime && exec caddy run --config .devcontainer/Caddyfile
 mail: MP_SMTP_AUTH_ACCEPT_ANY=true MP_SMTP_AUTH_ALLOW_INSECURE=true MP_DISABLE_VERSION_CHECK=true MP_MAX_MESSAGES=500 exec mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025
-azurite: PATH="/opt/azurite/bin:$PATH" exec /opt/azurite/node_modules/.bin/azurite-blob --blobHost 127.0.0.1 --blobPort 10000 --disableProductStyleUrl --location "$HOME/.local/share/azurite"
-acas: cd support/fake_services && exec bin/et_fake_acas_server --port 9000 --threads 1 --workers 2 --environment production
-ccd: cd support/fake_services && exec bin/et_fake_ccd start --port=9100 --create_case_schema=./config/case_create.json
-notify: cd support/fake_services && set -a && . ./environment_variables/fake_notify.env && set +a && GOV_FAKE_NOTIFY_BASE_URL=https://notify.localhost GOVUK_NOTIFY_CUSTOM_URL=http://127.0.0.1:9200 exec bin/gov_fake_notify start --port=9200 --config=./config/gov_fake_notify_local.yaml
+azurite: . .devcontainer/runtime && mkdir -p "$XDG_DATA_HOME/azurite" && { if [ -x /opt/azurite/node_modules/.bin/azurite-blob ]; then PATH="/opt/azurite/bin:$PATH" exec /opt/azurite/node_modules/.bin/azurite-blob --blobHost 127.0.0.1 --blobPort 10000 --disableProductStyleUrl --location "$XDG_DATA_HOME/azurite"; else exec azurite-blob --blobHost 127.0.0.1 --blobPort 10000 --disableProductStyleUrl --location "$XDG_DATA_HOME/azurite"; fi; }
+acas: cd support/fake_services && exec bin/et_fake_acas_server --bind tcp://127.0.0.1:9000 --threads 1 --workers 2 --environment production
+ccd: cd support/fake_services && exec bundle exec ruby -r ../../.devcontainer/loopback-puma.rb bin/et_fake_ccd start --port=9100 --create_case_schema=./config/case_create.json
+notify: . .devcontainer/runtime && cd support/fake_services && set -a && . ./environment_variables/fake_notify.env && set +a && GOV_FAKE_NOTIFY_BASE_URL="https://notify.localhost$ET_URL_PORT" GOVUK_NOTIFY_CUSTOM_URL=http://127.0.0.1:9200 exec bundle exec ruby -r ../../.devcontainer/loopback-puma.rb bin/gov_fake_notify start --port=9200 --config=./config/gov_fake_notify_local.yaml
 api: exec bash .devcontainer/service api web 8080
 api_jobs: exec bash .devcontainer/service api jobs 7433
 et1: exec bash .devcontainer/service et1 web 8081

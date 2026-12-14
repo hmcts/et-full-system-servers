@@ -4,7 +4,7 @@ ARG NODE_VERSION=26.10.0
 ARG DOCKER_VERSION=29.10.2
 
 FROM node:${NODE_VERSION}-trixie-slim AS node
-RUN npm install --global corepack@0.36.0 && npm cache clean --force
+RUN npm install --global corepack@0.36.0 portless@0.19.0 && npm cache clean --force
 
 FROM docker:${DOCKER_VERSION}-cli AS docker-cli
 FROM axllent/mailpit:v1.31.3 AS mailpit
@@ -56,7 +56,7 @@ COPY --from=mailpit /mailpit /usr/local/bin/mailpit
 # Run Azurite on the Node major used by its upstream image.
 COPY --from=azurite /usr/local/bin/node /opt/azurite/bin/node
 COPY --from=azurite /opt/azurite/ /opt/azurite/
-RUN gem install invoker -v 2.0.0 --no-document && \
+RUN gem install foreman -v 0.87.2 --no-document && \
     chown -R app:app /usr/local/bundle && \
     install -d -o app -g app /home/app/.local/share/caddy /home/app/.local/share/azurite
 

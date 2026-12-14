@@ -2,16 +2,33 @@
 # frozen_string_literal: true
 
 require "open3"
+require "socket"
 
+use_portless = !ARGV.delete("--portless").nil?
+use_caddy = !ARGV.delete("--caddy").nil?
+use_vite = !ARGV.delete("--vite").nil?
 service, port = ARGV
-unless (1..2).cover?(ARGV.size) && %w[api et1 et3 admin].include?(service)
-  abort "Usage: bin/debug-web <api|et1|et3|admin> [port]"
+proxy_selected = use_caddy || use_portless
+unless (1..2).cover?(ARGV.size) && %w[api et1 et3 admin].include?(service) &&
+       !(use_portless && use_caddy) && !(proxy_selected && port) &&
+       (!use_vite || (use_caddy && %w[et1 et3].include?(service)))
+  abort "Usage: bin/debug-web <api|et1|et3|admin> [port | --portless | --caddy [--vite]]"
 end
 
-Dir.chdir(File.expand_path("..", __dir__))
-port ||= File.read(".devcontainer/Procfile")[/^#{service}:\s+exec bash \.devcontainer\/service #{service} web ([0-9]+)\s*$/, 1]
-unless port && /\A[0-9]+\z/.match?(port) && (1..65_535).cover?(port.to_i)
-  abort "No valid web port for #{service}"
+def unused_port
+  TCPServer.open("127.0.0.1", 0) { |socket| socket.addr[1].to_s }
+end
+
+root = File.expand_path("..", __dir__)
+Dir.chdir(root)
+if proxy_selected
+  port = unused_port
+else
+  port ||= ENV["PORT"] if ENV["PORTLESS_URL"]
+  port ||= File.read(".devcontainer/Procfile")[/^#{service}:\s+exec bash \.devcontainer\/service #{service} web ([0-9]+)\s*$/, 1]
+  unless port && /\A[0-9]+\z/.match?(port) && (1..65_535).cover?(port.to_i)
+    abort "No valid web port for #{service}"
+  end
 end
 
 environment, status = Open3.capture2("bash", ".devcontainer/service", service, "debug-env")
@@ -21,7 +38,59 @@ ENV.update(environment.split("\0").to_h { |entry| entry.split("=", 2) })
 Dir.chdir("systems/#{service}")
 ENV["BUNDLE_GEMFILE"] = File.expand_path("Gemfile")
 require "bundler/setup"
+require "timeout"
+require_relative "../.devcontainer/proxy-routes" if proxy_selected
 
-# Load Puma in the process already under RubyMine's debugger, with no worker forks.
-ARGV.replace(["--workers", "0", "--bind", "tcp://127.0.0.1:#{port}"])
-load Gem.bin_path("puma", "puma")
+begin
+  if use_vite
+    vite_port = unused_port
+    vite_port = unused_port while vite_port == port
+    ENV["VITE_RUBY_HOST"] = "127.0.0.1"
+    ENV["VITE_RUBY_PORT"] = vite_port
+    vite_pid = Process.spawn("corepack", "yarn", "exec", "node",
+      File.join(root, ".devcontainer/start-vite.mjs"), pgroup: true)
+    Timeout.timeout(20) do
+      loop do
+        abort "Vite exited before it was ready" if Process.waitpid(vite_pid, Process::WNOHANG)
+        begin
+          Socket.tcp("127.0.0.1", vite_port.to_i, connect_timeout: 0.2).close
+          break
+        rescue Errno::ECONNREFUSED
+          sleep 0.1
+        end
+      end
+    end
+  end
+
+  if use_caddy
+    hostname = "#{service}.localhost"
+    cleanup_route = ProxyRoutes.caddy_route(hostname, port, vite_port: vite_port)
+    puts "Debug URL https://#{hostname}#{ENV['ET_URL_PORT']}"
+  elsif use_portless
+    ENV["PORTLESS_URL"], cleanup_route = ProxyRoutes.portless_alias(service, port)
+    puts "Debug URL #{ENV.fetch('PORTLESS_URL')}"
+  end
+
+  # Puma stays in the process RubyMine is already debugging.
+  ENV["PORT"] = port
+  ARGV.replace(["--workers", "0", "--bind", "tcp://127.0.0.1:#{port}"])
+  load Gem.bin_path("puma", "puma")
+ensure
+  begin
+    cleanup_route&.call
+  rescue StandardError => error
+    warn "Could not restore proxy route: #{error.message}"
+  ensure
+    if vite_pid
+      begin
+        Process.kill("TERM", -vite_pid)
+        Timeout.timeout(5) { Process.waitpid(vite_pid) }
+      rescue Timeout::Error
+        Process.kill("KILL", -vite_pid)
+        Process.waitpid(vite_pid)
+      rescue Errno::ESRCH, Errno::ECHILD
+        nil
+      end
+    end
+  end
+end
