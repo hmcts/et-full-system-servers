@@ -1,52 +1,84 @@
 # frozen_string_literal: true
 
 require "json"
-require "net/http"
 require "open3"
-require "securerandom"
 
 module ProxyRoutes
-  def self.caddy_request(method, path, body = nil)
-    client = Net::HTTP.new("127.0.0.1", 2019, nil)
-    response = client.send_request(method, path, body && JSON.generate(body), "Content-Type" => "application/json")
-    unless response.is_a?(Net::HTTPSuccess)
-      raise "Caddy #{method} #{path} failed (HTTP #{response.code}): #{response.body}"
+  STACK_PORTS = {
+    "api" => 8080, "et1" => 8081, "et3" => 8083, "admin" => 8084,
+    "mail" => 8025, "blob" => 10000, "acas" => 9000, "ccd" => 9100,
+    "et-ccd" => 9100, "notify" => 9200
+  }.freeze
+
+  def self.prepare_stack
+    container = ENV["ET_DEVCONTAINER"] == "1"
+    if container
+      status = proxy_status
+      unless status.fetch("running")
+        system("portless", "proxy", "start", "--port", "443", "--https", "--bind-all",
+          "--skip-trust", "--no-http-redirect", exception: true)
+        status = proxy_status
+      end
+      unless status["running"] && status["port"] == 443 && status["tls"] && status["bindAll"] &&
+             status.fetch("tlds").include?("localhost")
+        raise "The container needs Portless HTTPS on port 443 with --bind-all and the localhost TLD. Stop the current proxy, then rerun bin/dev."
+      end
+      ca = File.join(status.fetch("stateDir"), "ca.pem")
+      trusted_ca = "/usr/local/share/ca-certificates/et-dev-portless.crt"
+      unless File.file?(trusted_ca) && File.binread(ca) == File.binread(trusted_ca)
+        system("sudo", "-n", "install", "-m", "0644", ca, trusted_ca, exception: true)
+        system("sudo", "-n", "update-ca-certificates", exception: true)
+      end
+    else
+      require_local_proxy!
     end
-    JSON.parse(response.body) unless response.body.to_s.empty?
+    register_stack_routes
+  rescue RuntimeError => error
+    abort error.message
   end
 
-  def self.caddy_route(hostname, port, vite_port: nil)
-    servers = caddy_request("GET", "/config/apps/http/servers")
-    server = servers.find do |_name, config|
-      config.fetch("routes", []).any? do |route|
-        route.fetch("match", []).any? { |match| Array(match["host"]).include?(hostname) }
+  def self.proxy_status
+    output, status = Open3.capture2("portless", "proxy", "status", "--json")
+    raise "Could not read Portless status. Rebuild the devcontainer to get the expected Portless version." unless status.success?
+
+    JSON.parse(output)
+  end
+
+  def self.require_local_proxy!
+    headers, status = Open3.capture2("curl", "--silent", "--insecure", "--max-time", "3",
+      "--noproxy", "*", "--resolve", "localhost:443:127.0.0.1", "--head", "https://localhost/")
+    unless status.success? && /^X-Portless: 1\s*$/i.match?(headers)
+      raise "Start Portless on HTTPS port 443 before running ET."
+    end
+  end
+
+  def self.register_stack_routes
+    routes = portless_routes
+    STACK_PORTS.each do |service, port|
+      current = routes.find { |route| route["hostname"] == "#{service}.localhost" }
+      next unless current
+
+      unless current["pid"] == 0 && current["port"] == port && !current["upstream"]
+        raise "#{service}.localhost already has a different Portless route. Free that name before starting ET."
       end
     end
-    raise "No Caddy route for #{hostname}" unless server
 
-    id = "et-debug-#{SecureRandom.hex(8)}"
-    routes = []
-    if vite_port
-      handler = upstream(vite_port).merge(headers: { request: { set: { Host: ["127.0.0.1:#{vite_port}"] } } })
-      routes << { match: [{ path: ["/vite-dev/*"] }], handle: [handler], terminal: true }
+    STACK_PORTS.each do |service, port|
+      next if routes.any? { |route| route["hostname"] == "#{service}.localhost" }
+
+      system("portless", "alias", service, port.to_s, "--tld", "localhost", exception: true)
     end
-    routes << { handle: [upstream(port)] }
-    caddy_request("PUT", "/config/apps/http/servers/#{server.first}/routes/0", {
-      "@id" => id, match: [{ host: [hostname] }],
-      handle: [{ handler: "subroute", routes: routes }], terminal: true
-    })
-    -> { caddy_request("DELETE", "/id/#{id}") }
   end
 
-  def self.upstream(port)
-    { handler: "reverse_proxy", upstreams: [{ dial: "127.0.0.1:#{port}" }] }
-  end
-
-  def self.portless_route(hostname)
+  def self.portless_routes
     output, status = Open3.capture2("portless", "list", "--json")
     raise "Could not read Portless routes" unless status.success?
 
-    JSON.parse(output).fetch("routes").find { |route| route.fetch("hostname") == hostname }
+    JSON.parse(output).fetch("routes")
+  end
+
+  def self.portless_route(hostname)
+    portless_routes.find { |route| route.fetch("hostname") == hostname }
   end
 
   def self.portless_alias(service, port)
@@ -56,7 +88,7 @@ module ProxyRoutes
       raise "#{hostname} is a process-owned Portless route. Start the normal app separately and use a static alias."
     end
 
-    system("portless", "alias", service, port.to_s, exception: true)
+    system("portless", "alias", service, port.to_s, "--tld", "localhost", exception: true)
     active = portless_route(hostname)
     unless active&.fetch("port") == port.to_i
       raise "Portless did not register #{hostname} on port #{port}"
@@ -70,9 +102,9 @@ module ProxyRoutes
             scheme = upstream["tls"] ? "https" : "http"
             options = ["--upstream", upstream["host"] ? "#{scheme}://#{upstream['host']}" : scheme]
           end
-          system("portless", "alias", service, previous.fetch("port").to_s, *options, exception: true)
+          system("portless", "alias", service, previous.fetch("port").to_s, "--tld", "localhost", *options, exception: true)
         else
-          system("portless", "alias", "--remove", service, exception: true)
+          system("portless", "alias", "--remove", service, "--tld", "localhost", exception: true)
         end
       end
     end

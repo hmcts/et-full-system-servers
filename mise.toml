@@ -1,5 +1,6 @@
 [tools]
 "npm:corepack" = "0.36.0"
 "npm:azurite" = "3.38.0"
+"npm:portless" = "0.19.0"
 ruby = "4.0.10"
 node = "24.18.1"

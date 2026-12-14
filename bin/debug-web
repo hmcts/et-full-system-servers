@@ -5,14 +5,11 @@ require "open3"
 require "socket"
 
 use_portless = !ARGV.delete("--portless").nil?
-use_caddy = !ARGV.delete("--caddy").nil?
 use_vite = !ARGV.delete("--vite").nil?
 service, port = ARGV
-proxy_selected = use_caddy || use_portless
 unless (1..2).cover?(ARGV.size) && %w[api et1 et3 admin].include?(service) &&
-       !(use_portless && use_caddy) && !(proxy_selected && port) &&
-       (!use_vite || (use_caddy && %w[et1 et3].include?(service)))
-  abort "Usage: bin/debug-web <api|et1|et3|admin> [port | --portless | --caddy [--vite]]"
+       !(use_portless && port) && (!use_vite || (use_portless && %w[et1 et3].include?(service)))
+  abort "Usage: bin/debug-web <api|et1|et3|admin> [port | --portless [--vite]]"
 end
 
 def unused_port
@@ -21,7 +18,9 @@ end
 
 root = File.expand_path("..", __dir__)
 Dir.chdir(root)
-if proxy_selected
+if use_portless
+  require_relative "../.devcontainer/proxy-routes"
+  ProxyRoutes.require_local_proxy!
   port = unused_port
 else
   port ||= ENV["PORT"] if ENV["PORTLESS_URL"]
@@ -39,7 +38,6 @@ Dir.chdir("systems/#{service}")
 ENV["BUNDLE_GEMFILE"] = File.expand_path("Gemfile")
 require "bundler/setup"
 require "timeout"
-require_relative "../.devcontainer/proxy-routes" if proxy_selected
 
 begin
   if use_vite
@@ -48,7 +46,7 @@ begin
     ENV["VITE_RUBY_HOST"] = "127.0.0.1"
     ENV["VITE_RUBY_PORT"] = vite_port
     vite_pid = Process.spawn("corepack", "yarn", "exec", "node",
-      File.join(root, ".devcontainer/start-vite.mjs"), pgroup: true)
+      File.join(root, ".devcontainer/start-vite.mjs"), port, pgroup: true)
     Timeout.timeout(20) do
       loop do
         abort "Vite exited before it was ready" if Process.waitpid(vite_pid, Process::WNOHANG)
@@ -62,12 +60,8 @@ begin
     end
   end
 
-  if use_caddy
-    hostname = "#{service}.localhost"
-    cleanup_route = ProxyRoutes.caddy_route(hostname, port, vite_port: vite_port)
-    puts "Debug URL https://#{hostname}#{ENV['ET_URL_PORT']}"
-  elsif use_portless
-    ENV["PORTLESS_URL"], cleanup_route = ProxyRoutes.portless_alias(service, port)
+  if use_portless
+    ENV["PORTLESS_URL"], cleanup_route = ProxyRoutes.portless_alias(service, vite_port || port)
     puts "Debug URL #{ENV.fetch('PORTLESS_URL')}"
   end
 

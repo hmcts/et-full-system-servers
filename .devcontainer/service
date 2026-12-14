@@ -38,11 +38,11 @@ case "$service" in
     admin)
         export ET_API_URL=http://127.0.0.1:8080/api
         export ACAS_API_URL=http://127.0.0.1:8080/et_acas_api
-        export CCD_UI_BASE_URL="https://ccd.localhost${ET_URL_PORT}/ui/cases/case-details/EMPLOYMENT"
+        export CCD_UI_BASE_URL="https://ccd.localhost/ui/cases/case-details/EMPLOYMENT"
         ;;
     et1|et3)
         export ET_API_URL=http://127.0.0.1:8080/api/v2
-        export ROOT_URL="https://$service.localhost$ET_URL_PORT"
+        export ROOT_URL="https://$service.localhost"
         export VITE_RUBY_PORT="${VITE_RUBY_PORT:-0}"
         ;;
 esac
@@ -78,7 +78,7 @@ case "$action" in
     web|jobs|debug-env)
         if [[ "$action" == web && "${ET_VITE_APP:-}" == "$service" ]]; then
             cd ../..
-            exec bin/debug-web "$service" --caddy --vite
+            exec bin/debug-web "$service" --portless --vite
         fi
         if [[ "$service" == api || "$service" == admin ]]; then
             # Wait for the configured blob endpoint.

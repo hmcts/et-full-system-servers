@@ -3,8 +3,20 @@ ARG RUBY_VERSION=4.0.10
 ARG NODE_VERSION=26.10.0
 ARG DOCKER_VERSION=29.10.2
 
+FROM node:${NODE_VERSION}-trixie-slim AS portless-build
+# This upstream revision adds --bind-all, which is not in the npm release yet.
+ADD https://github.com/vercel-labs/portless/archive/c003fa7f71031680d5e789a520e8a47c357d50a9.tar.gz /tmp/portless.tar.gz
+WORKDIR /src
+RUN tar -xzf /tmp/portless.tar.gz --strip-components=1 && \
+    npm install --global corepack@0.36.0 && \
+    corepack pnpm install --frozen-lockfile --filter portless... && \
+    corepack pnpm --filter portless build && \
+    npm pack ./packages/portless --pack-destination /tmp
+
 FROM node:${NODE_VERSION}-trixie-slim AS node
-RUN npm install --global corepack@0.36.0 portless@0.19.0 && npm cache clean --force
+COPY --from=portless-build /tmp/portless-*.tgz /tmp/portless.tgz
+RUN npm install --global corepack@0.36.0 /tmp/portless.tgz && \
+    rm /tmp/portless.tgz && npm cache clean --force
 
 FROM docker:${DOCKER_VERSION}-cli AS docker-cli
 FROM axllent/mailpit:v1.31.3 AS mailpit
@@ -24,7 +36,7 @@ RUN apt-get update && \
         > /etc/apt/sources.list.d/postgresql.list && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-        caddy chromium file git libstdc++6 openssh-client pdftk-java \
+        chromium file git libstdc++6 openssh-client openssl pdftk-java \
         postgresql-client-18 shared-mime-info sudo tzdata && \
     rm -rf /var/lib/apt/lists/*
 
@@ -58,7 +70,8 @@ COPY --from=azurite /usr/local/bin/node /opt/azurite/bin/node
 COPY --from=azurite /opt/azurite/ /opt/azurite/
 RUN gem install foreman -v 0.87.2 --no-document && \
     chown -R app:app /usr/local/bundle && \
-    install -d -o app -g app /home/app/.local/share/caddy /home/app/.local/share/azurite
+    install -d -m 0700 -o app -g app /home/app/.portless && \
+    install -d -o app -g app /home/app/.local/share/azurite
 
 ARG TARGETARCH
 ARG KUBECTL_VERSION=v1.37.4
@@ -86,5 +99,5 @@ RUN apt-get update && \
 
 USER app
 
-EXPOSE 3000
+EXPOSE 443
 CMD ["sleep", "infinity"]

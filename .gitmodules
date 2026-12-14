@@ -13,3 +13,7 @@
 [submodule "systems/et_ccd_export"]
 	path = systems/et_ccd_export
 	url = ../et-pet-ccd-export.git
+[submodule "test-suite"]
+	path = test-suite
+	url = git@github.com:hmcts/et-full-system.git
+	branch = develop

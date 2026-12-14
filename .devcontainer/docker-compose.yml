@@ -6,6 +6,8 @@ services:
       dockerfile: .devcontainer/Dockerfile
     environment:
       DB_HOST: postgres
+      ET_DEVCONTAINER: "1"
+      PORTLESS_SYNC_HOSTS: "0"
     ports:
       - "127.0.0.1:443:443"
     sysctls:
@@ -25,7 +27,7 @@ services:
       # Match the group that owns the mounted Docker socket (0 on OrbStack).
       - "0"
     volumes:
-      - caddy:/home/app/.local/share/caddy
+      - portless:/home/app/.portless
       - azurite:/home/app/.local/share/azurite
       - type: bind
         source: /var/run/docker.sock
@@ -45,5 +47,5 @@ services:
       interval: 5s
 volumes:
   postgres:
-  caddy:
+  portless:
   azurite:

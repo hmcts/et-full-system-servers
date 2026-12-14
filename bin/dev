@@ -11,5 +11,12 @@ if [[ "${1:-}" == --vite ]]; then
     esac
 fi
 
+if ! command -v portless >/dev/null; then
+    echo 'Install Portless before running bin/dev.' >&2
+    exit 1
+fi
+
+ruby -r ./.devcontainer/proxy-routes -e 'ProxyRoutes.prepare_stack'
+
 bin/bootstrap
 exec foreman start -d "$PWD" -e /dev/null -f .devcontainer/Procfile "$@"
